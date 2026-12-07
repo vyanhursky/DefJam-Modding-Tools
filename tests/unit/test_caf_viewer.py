@@ -391,3 +391,76 @@ def test_loopback_host_origin_auth_and_read_only_routes(viewer):
         server.shutdown()
         server.server_close()
         thread.join()
+
+
+@pytest.mark.parametrize("group", ["emc3_jewelry", "emc3_jewelry-b_ubody", "emc3_jewelry_alpha-b_ubody_matalph"])
+def test_hardware_cutout_uses_own_slot_opacity_without_cutting_opaque_cloth(viewer, group):
+    # A transparent zipper backing sits above opaque cloth/skin in the shared
+    # atlas. Only isolated hardware must discard those source-transparent pixels.
+    hardware = copy.deepcopy(model()["meshes"][0])
+    hardware["group"] = group + "~DJIrradTextureEnvmap_Skin3"
+    geometry = model()
+    geometry["meshes"].append(hardware)
+    raw = json.dumps(geometry).encode()
+    (viewer.root / "mesh.json").write_bytes(raw)
+    viewer.catalog["geometry"]["top_c"]["C"]["sha256"] = v.sha(raw)
+    ident = "a" * 64
+    source = Image.new("RGBA", (2, 2), (80, 90, 100, 255))
+    source.putpixel((0, 0), (250, 250, 250, 0))
+    stream = io.BytesIO()
+    source.save(stream, format="PNG")
+    asset = viewer.reader.assets[ident]
+    (viewer.reader.corpus_root / asset["original"]).write_bytes(stream.getvalue())
+    asset["original_hash"] = v.sha(stream.getvalue())
+    viewer.catalog["resources"]["cloth"]["records"][0]["placement"]["mode"] = "b"
+    outfit = viewer.default_outfit()
+    # An unrelated tattoo cannot fill the hardware's cutout.
+    outfit["slots"]["30"] = dict(item="30:0", style=0, color=0, palette="default")
+    scene = viewer.scene(dict(outfit=outfit, compare=dict(asset=ident, a="original", b="r-one"), scale=1))
+    images = viewer.renders[scene["key"]]["images"]
+    cloth, hardware = scene["meshes"]
+    assert "cutout" not in cloth
+    assert hardware["cutout"] == "cutout-12-a"
+    assert hardware["positions"] == model()["meshes"][0]["positions"]
+    # Atlas composition stays opaque and retains the lower layer's RGB.
+    assert Image.open(io.BytesIO(images["aa.png"])).getpixel((1, 1)) == (50, 74, 99, 255)
+    a_mask = Image.open(io.BytesIO(images["acutout-12-a.png"]))
+    b_mask = Image.open(io.BytesIO(images["bcutout-12-a.png"]))
+    assert a_mask.getpixel((1, 1)) == (0, 0, 0)
+    assert a_mask.getpixel((2, 1)) == (255, 255, 255)
+    assert b_mask.getpixel((1, 1)) == (255, 255, 255)
+    # Hold A, lighting changes and single-view toggles retain independent masks.
+    js = (v.HERE / "caf_viewer.js").read_text()
+    assert "side+o.userData.cutout" in js
+    assert "previous.alphaMap" in js
+    assert "THREE.NoColorSpace" in js
+
+
+def test_large_inspection_history_survives_append_reload_and_capacity_rejection(viewer, monkeypatch):
+    # A production queue can exceed the old 2,000 limit without dropping history.
+    old = [dict(id=f"history-{i}", asset="a" * 64, revision=f"r-{i}",
+                sha256=v.sha(png((1, 2, 3, 255))), status="inspected",
+                notes=f"Owner note {i}") for i in range(2000)]
+    viewer.state["queue"] = copy.deepcopy(old)
+    state = viewer.save(dict(version=0, action="queue", asset="a" * 64, revision="r-one"))
+    assert state["queue"][:-1] == old
+    reopened = v.CafViewer(viewer.root, viewer.reader, viewer.state_root)
+    assert reopened.state == state
+    # Re-queueing an existing pin remains idempotent at capacity.
+    monkeypatch.setattr(v, "MAX_INSPECTION_REVISIONS", len(state["queue"]))
+    again = reopened.save(dict(version=state["version"], action="queue", asset="a" * 64, revision="r-one"))
+    assert again["queue"] == state["queue"]
+    before = reopened.file.read_bytes()
+    with pytest.raises(Invalid, match="at most 2,001"):
+        reopened.save(dict(version=again["version"], action="queue", asset="a" * 64, revision="original"))
+    assert reopened.file.read_bytes() == before
+    assert reopened.state == again
+
+
+@pytest.mark.parametrize("slot,group", [
+    ("12", "emc4_cloth-b_ubody~DJIrradTextureEnvmap_Skin4"),
+    ("12", "emc3_jewelry_bad_suffix"),
+    ("22", "emc3_jewelry-b_ubody~DJIrradTextureEnvmap_Skin3"),
+])
+def test_hardware_cutout_does_not_expand_to_unrelated_materials(slot, group):
+    assert not v.upper_hardware_cutout(dict(slot=slot, group=group))

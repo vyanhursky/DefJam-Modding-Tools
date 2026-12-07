@@ -21,6 +21,8 @@ from .texture_workshop import Conflict, Invalid, WorkspaceLock, atomic_json, ins
 
 HERE = Path(__file__).resolve().parent / "resources"
 MAX_REQUEST = 128 * 1024
+# Keep completed inspections available as production batches grow.
+MAX_INSPECTION_REVISIONS = 10000
 
 
 def rgba_resize(image, size, sampling=Image.Resampling.LANCZOS):
@@ -54,6 +56,15 @@ def composite(canvas, image, origin, mode):
     rgb = np.where(alpha == 255, src[:, :, :3], np.where(alpha == 0, dst[:, :, :3], rgb))
     out = np.concatenate((rgb, np.maximum(src[:, :, 3:4], dst[:, :, 3:4])), axis=2)
     canvas.paste(Image.fromarray(out.astype(np.uint8)), (x, y))
+
+
+def upper_hardware_cutout(mesh):
+    """Source upper-body hardware names, including the track-jacket suffixes."""
+    material = mesh["group"].lower().split("~", 1)[0]
+    return mesh["slot"] == "12" and material in {
+        "emc3_jewelry", "emc3_jewelry-b_ubody",
+        "emc3_jewelry_alpha-b_ubody_matalph",
+    }
 
 
 class SourceReader:
@@ -300,8 +311,17 @@ class CafViewer:
                         # HD atlas. Do not silently turn Original into Lanczos.
                         sampling = Image.Resampling.BILINEAR if revision == "original" else Image.Resampling.LANCZOS
                         images.append(rgba_resize(image, (record["width"] * scale, record["height"] * scale), sampling))
-                    layers.append((instruction, images, ident))
-            recipe = dict(outfit=outfit, compare=focus, scale=scale, sources=source_pins, geometry=geometry_pins)
+                    layers.append((instruction, images, ident, group["id"]))
+            # Isolated upper-body hardware uses source opacity independently of
+            # the shared opaque skin/cloth atlas. No geometry/cache migration.
+            cutouts = {(m["slot"], m["atlas"]) for m in meshes
+                       if upper_hardware_cutout(m)}
+            cutouts &= {(slot, instruction["atlas"]) for instruction, _, _, slot in layers}
+            for mesh in meshes:
+                if (mesh["slot"], mesh["atlas"]) in cutouts and upper_hardware_cutout(mesh):
+                    mesh["cutout"] = f"cutout-{mesh['slot']}-{mesh['atlas']}"
+            recipe = dict(outfit=outfit, compare=focus, scale=scale, sources=source_pins,
+                          geometry=geometry_pins, material_recipe=3)
             key = sha(json.dumps(recipe, sort_keys=True, separators=(",", ":")).encode())
             if key in self.renders:
                 self.renders.move_to_end(key)
@@ -313,7 +333,7 @@ class CafViewer:
                     base_name = f"v2cp_{atlas}_{outfit['build'].lower()}"
                     base = self.catalog["resources"][base_name]["images"][outfit["skin"]]
                     canvas = rgba_resize(Image.open(io.BytesIO(self.verified(base))), (256 * scale, 256 * scale))
-                    for instruction, pair, _ in layers:
+                    for instruction, pair, _, _ in layers:
                         if instruction["atlas"] == atlas:
                             composite(canvas, pair[0 if side == "a" else 1], [v * scale for v in instruction["origin"]], instruction["mode"])
                     stream = io.BytesIO()
@@ -321,12 +341,25 @@ class CafViewer:
                     name = side + atlas + ".png"
                     images[name] = stream.getvalue()
                     urls[side][atlas] = f"/api/caf/render/{key}/{name}"
+                for slot, atlas in sorted(cutouts):
+                    # Start transparent, without the opaque body atlas beneath.
+                    coverage = Image.new("RGBA", (256 * scale, 256 * scale))
+                    for instruction, pair, _, layer_slot in layers:
+                        if layer_slot == slot and instruction["atlas"] == atlas:
+                            composite(coverage, pair[0 if side == "a" else 1],
+                                      [v * scale for v in instruction["origin"]], instruction["mode"])
+                    stream = io.BytesIO()
+                    coverage.getchannel("A").convert("RGB").save(stream, format="PNG", compress_level=1)
+                    binding = f"cutout-{slot}-{atlas}"
+                    name = side + binding + ".png"
+                    images[name] = stream.getvalue()
+                    urls[side][binding] = f"/api/caf/render/{key}/{name}"
             positions = [p for m in meshes for p in m["positions"]]
             scene = dict(key=key, meshes=meshes, textures=urls,
                          bounds=[[min(p[i] for p in positions) for i in range(3)],
                                  [max(p[i] for p in positions) for i in range(3)]],
                          notices=sorted(set(notices)), compared_asset=focus["asset"] if focus else None,
-                         compared_on_model=bool(focus and any(ident == focus["asset"] for _, _, ident in layers)),
+                         compared_on_model=bool(focus and any(ident == focus["asset"] for _, _, ident, _ in layers)),
                          vertices=len(positions), triangles=sum(len(m["indices"]) // 3 for m in meshes))
             self.renders[key] = dict(scene=scene, images=images)
             while len(self.renders) > 8:
@@ -381,8 +414,8 @@ class CafViewer:
                 pin = sha(raw)
                 entry = next((r for r in data["queue"] if r["asset"] == ident and r["revision"] == revision), None)
                 if entry is None:
-                    if len(data["queue"]) >= 2000:
-                        raise Invalid("The CAF inspection queue holds at most 2,000 revisions")
+                    if len(data["queue"]) >= MAX_INSPECTION_REVISIONS:
+                        raise Invalid(f"The CAF inspection queue holds at most {MAX_INSPECTION_REVISIONS:,} revisions")
                     entry = dict(id=sha((ident + ":" + revision + ":" + pin).encode())[:24], asset=ident,
                                  revision=revision, sha256=pin, status="pending", notes="")
                     data["queue"].append(entry)
@@ -405,7 +438,13 @@ def route_get(handler, viewer, token, parts, query):
     static = {"caf-viewer": ("caf_viewer.html", "text/html; charset=utf-8"),
               "caf-viewer.js": ("caf_viewer.js", "text/javascript; charset=utf-8"),
               "caf-wardrobe.js": ("caf_wardrobe.js", "text/javascript; charset=utf-8"),
-              "caf-viewer.css": ("caf_viewer.css", "text/css; charset=utf-8")}
+              "caf-viewer.css": ("caf_viewer.css", "text/css; charset=utf-8"),
+              "caf-batches": ("caf_batches.html", "text/html; charset=utf-8"),
+              "caf-batches.js": ("caf_batches.js", "text/javascript; charset=utf-8"),
+              "caf-batches.css": ("caf_batches.css", "text/css; charset=utf-8"),
+              "caf-abc": ("caf_abc.html", "text/html; charset=utf-8"),
+              "caf-abc.js": ("caf_abc.js", "text/javascript; charset=utf-8"),
+              "caf-abc.css": ("caf_abc.css", "text/css; charset=utf-8")}
     if len(parts) == 1 and parts[0] in static:
         file, mime = static[parts[0]]
         handler.reply(200, (HERE / file).read_bytes(), mime)
@@ -415,7 +454,13 @@ def route_get(handler, viewer, token, parts, query):
     if viewer is None:
         handler.reply(400, dict(error="Start the CAF service with a built private catalogue; see the CAF viewer guide"))
         return True
-    if parts == ["api", "caf", "catalog"]:
+    if parts == ["api", "caf", "batches"]:
+        from .caf_batch_review import batch_review
+        handler.reply(200, batch_review(viewer))
+    elif parts == ["api", "caf", "abc"]:
+        from .caf_abc_review import abc_review
+        handler.reply(200, abc_review(viewer))
+    elif parts == ["api", "caf", "catalog"]:
         handler.reply(200, dict(viewer.public_catalog(), token=token))
     elif len(parts) == 5 and parts[2] == "image":
         handler.reply(200, viewer.image(parts[3], parts[4]), "image/png")

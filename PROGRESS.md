@@ -2,6 +2,32 @@
 
 ## Current status
 
+**2026-12-06 — CAF batch review and pinned three-way studies ready for main.**
+The owner authorized publication of the local CAF source changes. The optional
+batch hub lists exact revision/hash pins, joins existing artwork/inspection
+status, preflights a selection and queues it through the existing optimistic API.
+Read-only Original/current/new studies share geometry, linked cameras and atlas
+views. A loopback gallery helper adds CAF links without rewriting private files.
+The queue retains up to 10,000 revisions without dropping completed notes.
+
+Static previews now use independent source-opacity cutouts for upper-body
+hardware and hide hair beneath the two covered cap/wave-cap fits while keeping
+the hairstyle equipped. Saved schemas, source geometry/UVs and native game
+behavior are unchanged. The gallery helper rejects unexpected Host headers and
+escaping directory-index symlinks; batch indexes require explicit revision/hash
+fields. Documentation describes reusable configuration and boundaries only.
+
+Validation: 260 synthetic tests and 51 subtests pass with the CI dependency pins;
+all six changed JavaScript/module files pass syntax checks. Source policy reports
+542 text files and zero failures. A clean wheel installation matches all 14
+changed packaged files and exposes the helper CLI. Browser checks on synthetic
+quad geometry cover all three 3D panes, atlas/pixel mode, selection across filters
+and explicit queue submission; no console errors, and workshop metadata remains
+unchanged. Native game parity is not inferred. No artwork, private production
+prompts/ledgers, caches, review records, profiles or released packs enter this PR.
+Next: all three hosted platform checks, then merge the source-only PR under the
+owner's authorization. No service restart or private workspace cutover is needed.
+
 **2026-11-07 — CAF viewer accepted for main.** Owner approved merging
 [PR #5](https://github.com/vyanhursky/DefJam-Modding-Tools/pull/5) from
 `codex/create-fighter-viewer` into `main`, retaining milestone **v0.13.0**.

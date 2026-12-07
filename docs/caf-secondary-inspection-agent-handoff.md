@@ -19,6 +19,10 @@ install a pack or mark anything verified in the game.
   A thumbnail filename, runtime texture ID or garment model name is not sufficient
   to identify the corpus asset. Resolve the exact 64-character source asset ID.
 
+The optional [batch-review page](caf-batch-review.md) can browse a private pinned
+index and submit selected revisions through these same queue APIs. This does not
+replace the preflight, identity checks or first-item on-model validation below.
+
 ## 1. Resolve each texture and import only when necessary
 
 Use the batch's existing source IDs. Verify against workshop
@@ -181,7 +185,7 @@ Use a new receipt filename per attempt. On failure, retain stderr and completed
 queue IDs; this is a serial, resumable submission, not an atomic batch transaction.
 Rerunning the same manifest safely reuses completed queue entries. If an import
 or PNG changed, stop and resolve identity rather than rewriting a hash to fit.
-The queue holds at most 2,000 revisions. A persistent 409 means another client is
+The queue holds at most 10,000 revisions. A persistent 409 means another client is
 saving: save its notes and coordinate a quiet moment, then rerun.
 
 ## 4. Verify in the viewer and report to Vlad

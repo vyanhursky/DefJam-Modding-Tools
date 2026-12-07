@@ -67,7 +67,12 @@ use the original shared-fit rules; necklaces retain independent build fits.
 The retail wardrobe is a navigation layer over the existing XML selections.
 It is independent of Story unlocks and purchases. Automatic shop compatibility
 rules, such as removing conflicting jewelry or pairing wrist accessories, are
-not simulated. Left and right wrists remain explicit separate slots; right-wrist
+not simulated. The closed cap-and-wave-cap source fits 141/0037 and 141/0038
+hide the hairstyle in the preview so it cannot clip through their covered crown.
+The hairstyle stays equipped and returns when another hat is selected. This
+limited preview rule does not modify source meshes, textures, outfits or native
+game behavior. Other headwear retains the selected hairstyle.
+Left and right wrists remain explicit separate slots; right-wrist
 resources keep the source controls until paired behavior is verified.
 
 Save named outfits to reuse the same context. Each stores the build, skin,
@@ -106,6 +111,10 @@ Atlas thumbnails retain authored pixels. Choose Authored RGB for a comparison
 using the default source palette.
 
 ## Secondary inspection
+
+The [batch review page](caf-batch-review.md) at `/caf-batches` provides exact-revision
+links and selected-item queueing across existing production batches. Its index and
+status reads preserve the original galleries and artwork approvals.
 
 For batch imports and scripted queue submission, use the
 [upscaling-agent handoff](caf-secondary-inspection-agent-handoff.md).
