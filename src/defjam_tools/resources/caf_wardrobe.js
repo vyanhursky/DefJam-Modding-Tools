@@ -21,3 +21,11 @@ export function selectionForChoice(choice,previous){
   // Inspection of an active choice must not canonicalize a saved XML alias.
   return current?.color.id===choice.color.id&&current?.fitting.id===choice.fitting.id?previous:choice.fitting.selection;
 }
+
+// These two closed cap/wave-cap fits cover the entire hairstyle. This is a
+// preview visibility rule, not a retail compatibility or saved-outfit edit.
+export function previewHairHidden(outfit,groups){
+  const cap=outfit?.slots?.['15'];
+  const item=groups?.find(g=>g.id==='15')?.items.find(i=>i.id===cap?.item);
+  return Boolean(outfit?.slots?.['20']&&/^V2CP_141_003[78]_[A-F]$/i.test(item?.model||''));
+}

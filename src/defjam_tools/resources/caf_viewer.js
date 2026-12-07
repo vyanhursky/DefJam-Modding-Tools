@@ -1,6 +1,6 @@
 import * as THREE from '/vendor/three.module.min.js';
 import {OrbitControls} from '/vendor/controls/OrbitControls.js';
-import {findSelection,chooseSelection,selectionForChoice} from '/caf-wardrobe.js';
+import {findSelection,chooseSelection,selectionForChoice,previewHairHidden} from '/caf-wardrobe.js';
 
 const $=id=>document.getElementById(id);
 const state={catalog:null,stored:null,outfit:null,slot:null,asset:null,compare:null,views:[],scene:null,
@@ -286,8 +286,8 @@ function disposeRoot(v){
   if(v.root){v.scene.remove(v.root);v.root.traverse(o=>{if(o.isMesh){o.geometry.dispose();o.material.dispose();}});}
   if(v.textures)for(const t of Object.values(v.textures))t.dispose();
 }
-function material(texture,mesh){
-  const options={map:texture,transparent:mesh.transparent,side:THREE.FrontSide,wireframe:$('wireframe').checked};
+function material(texture,mesh,cutout){
+  const options={map:texture,alphaMap:cutout||null,alphaTest:cutout ? 0.5 : 0,transparent:cutout?false:mesh.transparent,side:THREE.FrontSide,wireframe:$('wireframe').checked};
   return $('lighting').value==='unlit'?new THREE.MeshBasicMaterial(options):new THREE.MeshStandardMaterial({...options,roughness:.85,metalness:0});
 }
 function paint(){
@@ -295,7 +295,8 @@ function paint(){
   for(const v of state.views){
     if(v.root)v.root.traverse(o=>{if(o.isMesh){
       o.visible=!$('isolate').checked||o.userData.slot===state.slot;
-      o.material.map=v.textures[(v.side==='b'&&baseline?'a':v.side)+o.userData.atlas];o.material.wireframe=$('wireframe').checked;
+      const side=v.side==='b'&&baseline?'a':v.side;
+      o.material.map=v.textures[side+o.userData.atlas];o.material.alphaMap=o.userData.cutout?v.textures[side+o.userData.cutout]:null;o.material.wireframe=$('wireframe').checked;
     }});
     if(v.host.clientWidth&&v.host.clientHeight)v.renderer.render(v.scene,v.camera);
   }
@@ -310,25 +311,27 @@ async function renderScene(){
   if(generation!==state.generation)return;
   const textures={},loader=new THREE.TextureLoader();
   await Promise.all(['a','b'].flatMap(side=>Object.entries(result.textures[side]).map(async([atlas,url])=>{
-    const texture=await loader.loadAsync(url);texture.flipY=false;texture.colorSpace=THREE.SRGBColorSpace;
+    const texture=await loader.loadAsync(url);texture.flipY=false;texture.colorSpace=atlas.startsWith('cutout-')?THREE.NoColorSpace:THREE.SRGBColorSpace;
     texture.wrapS=texture.wrapT=THREE.ClampToEdgeWrapping;texture.anisotropy=4;textures[side+atlas]=texture;
   })));
   if(generation!==state.generation){Object.values(textures).forEach(t=>t.dispose());return;}
   const first=!state.scene;state.scene=result;
+  const hideHair=previewHairHidden(state.outfit,state.catalog.groups);
   for(const v of state.views){
     disposeRoot(v);v.root=new THREE.Group();
     // Each view owns textures so disposal on a later render cannot invalidate its partner.
     v.textures=Object.fromEntries(Object.entries(textures).map(([name,t])=>[name,t.clone()]));
     for(const mesh of result.meshes){
+      if(hideHair&&mesh.slot==='20')continue;
       const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(mesh.positions.flat(),3));
       g.setAttribute('normal',new THREE.Float32BufferAttribute(mesh.normals.flat(),3));g.setAttribute('uv',new THREE.Float32BufferAttribute(mesh.uv.flat(),2));g.setIndex(mesh.indices);
-      const o=new THREE.Mesh(g,material(v.textures[v.side+mesh.atlas],mesh));o.userData={slot:mesh.slot,atlas:mesh.atlas,group:mesh.group};v.root.add(o);
+      const o=new THREE.Mesh(g,material(v.textures[v.side+mesh.atlas],mesh,mesh.cutout?v.textures[v.side+mesh.cutout]:null));o.userData={slot:mesh.slot,atlas:mesh.atlas,group:mesh.group,cutout:mesh.cutout};v.root.add(o);
     }
     v.scene.add(v.root);
   }
   Object.values(textures).forEach(t=>t.dispose());
   $('render-status').textContent=`${result.vertices.toLocaleString()} vertices · ${result.triangles.toLocaleString()} triangles · source build ${state.outfit.build}`;
-  $('scene-notices').textContent=result.notices.join('\n');
+  $('scene-notices').textContent=[...result.notices,...(hideHair?['Hair is hidden beneath this cap and wave cap; your hairstyle stays equipped.']:[])].join('\n');
   if(state.compare&&!result.compared_on_model)error(Error('This texture is not currently mapped onto the equipped geometry. Choose its matching item/color resource.'));
   $('viewports').classList.remove('pending','stale');
   if(state.pendingPreset){const kind=state.pendingPreset;state.pendingPreset=null;preset(kind);}
@@ -435,7 +438,7 @@ async function main(){
   $('reset-outfit').onclick=()=>{state.outfit=structuredClone(state.catalog.default);$('build').value=state.outfit.build;$('skin').value=state.outfit.skin;clearSelection();renderEquipped();renderCategories();};
   $('save-outfit').onclick=()=>save('outfit',{name:$('outfit-name').value.trim(),outfit:structuredClone(state.outfit)}).catch(error);
   $('saved-outfit').onchange=()=>{const o=state.stored.outfits[$('saved-outfit').value];if(!o)return;state.outfit=structuredClone(o);$('build').value=o.build;$('skin').value=o.skin;clearSelection();renderEquipped();renderCategories();};
-  $('lighting').onchange=()=>{for(const v of state.views)if(v.root)v.root.traverse(o=>{if(o.isMesh){const previous=o.material;o.material=material(previous.map,{transparent:previous.transparent});previous.dispose();}});paint();remember();};
+  $('lighting').onchange=()=>{for(const v of state.views)if(v.root)v.root.traverse(o=>{if(o.isMesh){const previous=o.material;o.material=material(previous.map,{transparent:previous.transparent},previous.alphaMap);previous.dispose();}});paint();remember();};
   for(const id of ['wireframe','isolate'])$(id).onchange=paint;
   $('mode').onchange=()=>{$('viewports').classList.toggle('single',$('mode').value==='single');remember();};
   $('toggle').onclick=()=>{state.showA=!state.showA;paint();};
